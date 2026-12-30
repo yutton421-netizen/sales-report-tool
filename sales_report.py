@@ -186,7 +186,7 @@ def width(s):
 
 
 def table(header, rows, align):
-    """align は列ごとに 'l' か 'r'。区切り線つきの桁揃え表を行のリストで返す。"""
+    """align は列ごとに 'l' か 'r'。見出しの下に罫線を引いた桁揃え表を行のリストで返す。"""
     cols = list(zip(header, *rows))
     widths = [max(width(c) for c in col) for col in cols]
 
@@ -195,10 +195,18 @@ def table(header, rows, align):
         for c, w, a in zip(cells, widths, align):
             pad = " " * (w - width(c))
             out.append(pad + c if a == "r" else c + pad)
-        return " " + " | ".join(out).rstrip()
+        return "  " + "  ".join(out).rstrip()
 
-    rule = "|" + "-" * (sum(widths) + 3 * (len(widths) - 1))
+    rule = "  " + "-" * (sum(widths) + 2 * (len(widths) - 1))
     return [line(header), rule] + [line(r) for r in rows]
+
+
+def bar(value, max_value, cells=20):
+    """構成比を ■ の本数で表す簡易グラフ。最大の行が cells 本になる。"""
+    if max_value <= 0:
+        return ""
+    filled = int((value / max_value * cells).quantize(Decimal(1), ROUND_HALF_UP))
+    return "■" * filled + "□" * (cells - filled)
 
 
 def ym_label(ym, short=False):
@@ -215,13 +223,22 @@ def render_report(sales, skipped, sources, top):
     yms = list(months)
     # 年をまたぐ場合だけ担当者表の見出しに年を付ける
     short = len({y for y, _ in yms}) == 1
-
-    out = ["売上集計レポート", "=" * 60]
-    out.append(f"対象期間 : {ym_label(yms[0])} 〜 {ym_label(yms[-1])}")
     enc_label = {"utf-8-sig": "UTF-8", "cp932": "Shift_JIS"}
-    out.append("集計元   : " + "、".join(f"{n}（{enc_label[e]}・{c:,}行）" for n, e, c in sources))
-    out.append(f"作成日時 : {datetime.now():%Y-%m-%d %H:%M}")
-    out.append("※金額はすべて税抜（数量×単価）です。")
+
+    out = ["売上集計レポート", "=" * 64, ""]
+    summary = [
+        ("対象期間", f"{ym_label(yms[0])} 〜 {ym_label(yms[-1])}"),
+        ("総売上", f"{yen(total)}（税抜）"),
+        ("集計行数", f"{len(sales):,}行"),
+        ("担当者", f"{len(staff)}名"),
+        ("商品数", f"{len(items)}点"),
+        ("集計元", "、".join(f"{n}（{enc_label[e]}・{c:,}行）" for n, e, c in sources)),
+        ("作成日時", f"{datetime.now():%Y-%m-%d %H:%M}"),
+    ]
+    for k, v in summary:
+        out.append(f"  {k} : {v}")
+    out.append("")
+    out.append("  ※金額はすべて税抜（数量×単価）です。")
 
     out += ["", "■ 月別売上", ""]
     rows, prev = [], None
@@ -240,12 +257,17 @@ def render_report(sales, skipped, sources, top):
     rows.append(["合計"] + [yen(months[ym]) for ym in yms] + [yen(total), share(total)])
     header = ["担当者"] + [ym_label(ym, short) for ym in yms] + ["合計", "構成比"]
     out += table(header, rows, "l" + "r" * (len(yms) + 2))
+    out.append("")
+    top_sub = sum(ranked[0][1].values()) if ranked else Decimal(0)
+    for name, by_ym in ranked:
+        sub = sum(by_ym.values())
+        out.append(f"  {name}  {bar(sub, top_sub)}  {share(sub)}")
 
     out += ["", f"■ 商品別ランキング（売上金額 上位{top}件）", ""]
     # 同額のときは商品名順にして、実行のたびに順位が入れ替わらないようにする
-    ranked = sorted(items.items(), key=lambda kv: (-kv[1][1], kv[0]))[:top]
+    ranked_items = sorted(items.items(), key=lambda kv: (-kv[1][1], kv[0]))[:top]
     rows = [[str(i), name, num(q), yen(a), share(a)]
-            for i, (name, (q, a)) in enumerate(ranked, 1)]
+            for i, (name, (q, a)) in enumerate(ranked_items, 1)]
     out += table(["順位", "商品名", "数量", "売上金額", "構成比"], rows, "rlrrr")
 
     out += ["", f"■ 読み飛ばした行 : {len(skipped)}行", ""]
@@ -255,8 +277,10 @@ def render_report(sales, skipped, sources, top):
         out.append("")
         out += table(["ファイル", "行", "理由", "入力値"],
                      [[f, str(ln), r, v] for f, ln, r, v in skipped], "lrll")
+        out.append("")
+        out.append("  ※読み飛ばした行は集計に含まれていません。入力値を確認して直すと、次回から集計されます。")
     else:
-        out.append(" なし")
+        out.append("  なし（すべての行を集計しました）")
 
     return "\n".join(out) + "\n"
 
